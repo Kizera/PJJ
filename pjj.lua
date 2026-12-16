@@ -12,44 +12,68 @@ if UI_Parent:FindFirstChild("ItemRadarGUI") then
 end
 
 -- ==========================================
--- 1. ตั้งค่าการกรองและไอเทมเป้าหมาย
+-- 1. ตั้งค่าการกรอง (คัด NPC และจุดรับเควสออก)
 -- ==========================================
 local rareItems = {
     ["StandArrow"] = true, ["DioBone"] = true, ["RokakakaFruit"] = true,
     ["Red Aja"] = true, ["RequiemPresent"] = true, ["Present"] = true, ["MoneyBag"] = true
 }
 
--- คำต้องห้าม (ป้องกันการดึงกับดัก, ลาวา, ประตู หรือ NPC มาแสดง)
-local ignoredNames = {
+-- คำต้องห้าม (เช็คทั้งชื่อ Object และข้อความบนปุ่มกด E)
+local ignoredWords = {
     "door", "gate", "npc", "shop", "quest", "sell", "buy", "bank", "atm", 
-    "chair", "spawn", "kill", "lava", "damage", "hitbox", "teleport", "portal", "seat"
+    "chair", "spawn", "kill", "lava", "damage", "hitbox", "teleport", "portal", 
+    "seat", "talk", "speak", "dialogue", "interact", "mission", "vendor", "merchant", "trainer"
 }
 
-local function IsValidItem(obj)
+local function ContainsIgnoredWord(text)
+    if not text or text == "" then return false end
+    local lower = text:lower()
+    for _, word in ipairs(ignoredWords) do
+        if lower:find(word) then return true end
+    end
+    return false
+end
+
+local function IsValidItem(obj, promptObj)
     if not obj or not obj.Parent then return false end
     
-    -- ข้ามตัวละครผู้เล่นและซอมบี้/มอนสเตอร์
-    local modelAncestor = obj:FindFirstAncestorOfClass("Model")
-    if modelAncestor and modelAncestor:FindFirstChildOfClass("Humanoid") then
+    -- 1. ถ้าชื่ออยู่ในลิสต์แรร์ ให้ผ่านทันที
+    if rareItems[obj.Name] then return true end
+
+    -- 2. เช็คว่าเป็นตัวละครหรือ NPC หรือไม่ (เช็คทั้งตัวเองและ Parent)
+    if obj:FindFirstChildOfClass("Humanoid") or obj:FindFirstChildOfClass("AnimationController") then
         return false
     end
-    
-    local nameLower = obj.Name:lower()
-    for _, badWord in ipairs(ignoredNames) do
-        if nameLower:find(badWord) then return false end
+    local modelAncestor = obj:FindFirstAncestorOfClass("Model")
+    if modelAncestor and (modelAncestor:FindFirstChildOfClass("Humanoid") or modelAncestor:FindFirstChildOfClass("AnimationController")) then
+        return false
     end
+
+    -- 3. เช็คชื่อวัตถุและชื่อโฟลเดอร์แม่ (เช่น อยู่ในโฟลเดอร์ NPCs หรือ Quests)
+    if ContainsIgnoredWord(obj.Name) or (obj.Parent and ContainsIgnoredWord(obj.Parent.Name)) then
+        return false
+    end
+
+    -- 4. ถ้ามี ProximityPrompt ให้เช็คข้อความที่ขึ้นบนหน้าจอด้วย (เช่น "Talk to...", "Accept Quest")
+    if promptObj and promptObj:IsA("ProximityPrompt") then
+        if ContainsIgnoredWord(promptObj.ActionText) or ContainsIgnoredWord(promptObj.ObjectText) then
+            return false
+        end
+    end
+
     return true
 end
 
--- ฟังก์ชันหาพิกัด (CFrame) และชิ้นส่วนหลัก (BasePart) ของไอเทม
-local function GetItemPartAndCFrame(item)
+-- ฟังก์ชันหาพิกัด (CFrame) ของไอเทม
+local function GetItemCFrame(item)
     if item:IsA("BasePart") then
-        return item, item.CFrame
+        return item.CFrame
     elseif item:IsA("Model") then
         local part = item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart", true)
-        if part then return part, part.CFrame end
+        if part then return part.CFrame end
     end
-    return nil, nil
+    return nil
 end
 
 -- ==========================================
@@ -125,7 +149,7 @@ MinBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ==========================================
--- 3. ระบบจัดการข้อมูล & วาร์ปพร้อมเก็บอัตโนมัติ
+-- 3. ระบบจัดการข้อมูล & วาร์ปไปหาอย่างเดียว
 -- ==========================================
 local trackedItems = {}
 
@@ -144,17 +168,17 @@ local function RemoveItemUI(itemObj)
     end
 end
 
-local function RegisterItem(itemObj, triggerObj, collectType)
-    if trackedItems[itemObj] or not IsValidItem(itemObj) then return end
+local function RegisterItem(itemObj, promptObj)
+    if trackedItems[itemObj] or not IsValidItem(itemObj, promptObj) then return end
     
-    local targetPart, cf = GetItemPartAndCFrame(itemObj)
-    if not targetPart or not cf then return end
+    local cf = GetItemCFrame(itemObj)
+    if not cf then return end
 
     -- แจ้งเตือนมุมจอ
     pcall(function()
         StarterGui:SetCore("SendNotification", {
             Title = "✨ พบไอเทมเกิดใหม่!",
-            Text = string.format("%s [%s]", itemObj.Name, collectType),
+            Text = itemObj.Name,
             Duration = 4
         })
     end)
@@ -164,7 +188,7 @@ local function RegisterItem(itemObj, triggerObj, collectType)
     btn.Size = UDim2.new(1, -6, 0, 32)
     btn.BackgroundColor3 = rareItems[itemObj.Name] and Color3.fromRGB(180, 110, 30) or Color3.fromRGB(40, 40, 48)
     btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    btn.Text = string.format("  📍 %s (%s)", itemObj.Name, collectType)
+    btn.Text = "  📍 " .. itemObj.Name
     btn.Font = Enum.Font.GothamSemibold
     btn.TextSize = 11
     btn.TextXAlignment = Enum.TextXAlignment.Left
@@ -174,39 +198,15 @@ local function RegisterItem(itemObj, triggerObj, collectType)
     trackedItems[itemObj] = btn
     UpdateCount()
 
-    -- กดปุ่มเพื่อวาร์ปไปหาและเก็บตามประเภท
+    -- กดปุ่มเพื่อวาร์ปไปหาอย่างเดียว (ไม่กด E ไม่คลิกให้)
     btn.MouseButton1Click:Connect(function()
-        local currentPart, currentCF = GetItemPartAndCFrame(itemObj)
+        local currentCF = GetItemCFrame(itemObj)
         local char = LocalPlayer.Character
         local root = char and char:FindFirstChild("HumanoidRootPart")
         
-        if currentPart and currentCF and root then
-            if collectType == "Touch" then
-                -- แบบเดินแตะ: วาร์ปไปจุดกึ่งกลางไอเทมพอดี + จำลองการชน
-                root.CFrame = currentCF
-                task.wait(0.1)
-                if type(firetouchinterest) == "function" then
-                    pcall(function()
-                        firetouchinterest(root, currentPart, 0)
-                        task.wait(0.05)
-                        firetouchinterest(root, currentPart, 1)
-                    end)
-                end
-            elseif collectType == "Click" then
-                -- แบบคลิก: วาร์ปไปเหนือไอเทมเล็กน้อย + จำลองการคลิก
-                root.CFrame = currentCF * CFrame.new(0, 2, 0)
-                task.wait(0.15)
-                if triggerObj and triggerObj:IsA("ClickDetector") and type(fireclickdetector) == "function" then
-                    pcall(function() fireclickdetector(triggerObj) end)
-                end
-            else
-                -- แบบกดปุ่ม E (Prompt): วาร์ปไปใกล้ๆ + สั่งกดปุ่ม
-                root.CFrame = currentCF * CFrame.new(0, 2, 0)
-                task.wait(0.15)
-                if triggerObj and triggerObj:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
-                    pcall(function() fireproximityprompt(triggerObj) end)
-                end
-            end
+        if currentCF and root then
+            -- วาร์ปไปยืนทับจุดเกิดของไอเทม (สูงขึ้นมานิดหน่อยกันจมพื้น)
+            root.CFrame = currentCF * CFrame.new(0, 1.5, 0)
         else
             RemoveItemUI(itemObj)
         end
@@ -221,38 +221,27 @@ local function RegisterItem(itemObj, triggerObj, collectType)
 end
 
 -- ==========================================
--- 4. ตัวสแกนครอบคลุมทั้ง Touch, Click และ Prompt
+-- 4. ตัวสแกนหาไอเทม
 -- ==========================================
 local function CheckDescendant(desc)
     local itemModel = desc.Parent
     if not itemModel or itemModel == Workspace then return end
 
-    -- ถ้าตัวกระตุ้นอยู่ใน Part ย่อย ให้ดึงชื่อ Model หลักของไอเทมมาแสดง
     if itemModel.Parent and itemModel.Parent:IsA("Model") and itemModel.Parent ~= Workspace then
         itemModel = itemModel.Parent
     end
 
     if desc:IsA("ProximityPrompt") then
-        RegisterItem(itemModel, desc, "E")
+        RegisterItem(itemModel, desc)
     elseif desc:IsA("ClickDetector") then
-        RegisterItem(itemModel, desc, "Click")
+        RegisterItem(itemModel, nil)
     elseif desc:IsA("TouchTransmitter") then
-        -- กรองเฉพาะ Part ที่ไม่ได้ล็อค (Unanchored) หรืออยู่ในลิสต์ไอเทม เพื่อกันดึงพื้นแมพทั่วไป
         local part = desc.Parent
         if (part and part:IsA("BasePart") and not part.Anchored) or rareItems[itemModel.Name] then
-            RegisterItem(itemModel, desc, "Touch")
+            RegisterItem(itemModel, nil)
         end
     elseif rareItems[desc.Name] and (desc:IsA("Model") or desc:IsA("BasePart")) then
-        -- กรณีชื่อตรงกับลิสต์แรร์ตรงๆ
-        local prompt = desc:FindFirstChildWhichIsA("ProximityPrompt", true)
-        local click = desc:FindFirstChildWhichIsA("ClickDetector", true)
-        if prompt then
-            RegisterItem(desc, prompt, "E")
-        elseif click then
-            RegisterItem(desc, click, "Click")
-        else
-            RegisterItem(desc, nil, "Touch")
-        end
+        RegisterItem(desc, nil)
     end
 end
 
