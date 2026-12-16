@@ -19,7 +19,6 @@ local rareItems = {
 	["RokakakaFruit"] = true,
 	["Red Aja"] = true,
 	["RequiemPresent"] = true,
-	["Present"] = true,
 	["MoneyBag"] = true
 }
 
